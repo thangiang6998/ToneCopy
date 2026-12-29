@@ -1,0 +1,89 @@
+name: Build Unsigned IPA (LiveContainer)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    name: Build ToneCopy.ipa
+    runs-on: macos-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show available Xcode version
+        run: |
+          xcodebuild -version
+          ls -d /Applications/Xcode*.app
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Validate Info.plist and Recipes.json
+        run: |
+          plutil -lint ToneCopy/Info.plist
+          python3 -m json.tool ToneCopy/Resources/Recipes.json > /dev/null
+          python3 -c "import json; d=json.load(open('ToneCopy/Resources/Recipes.json')); print(f'Loaded {len(d[\"recipes\"])} recipes')"
+
+      - name: Generate Xcode project
+        run: |
+          xcodegen generate --spec project.yml
+          ls -la ToneCopy.xcodeproj
+
+      - name: Build unsigned Release app
+        run: |
+          xcodebuild clean build \
+            -project ToneCopy.xcodeproj \
+            -scheme ToneCopy \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            ONLY_ACTIVE_ARCH=NO
+
+      - name: Package Payload into ToneCopy.ipa
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/ToneCopy.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Error: Built app not found at $APP_PATH"
+            find build -maxdepth 5 -name "*.app"
+            exit 1
+          fi
+
+          rm -rf Payload ToneCopy.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+
+          # Verify embedded resources exist inside the bundle
+          ls -la Payload/ToneCopy.app
+          test -f Payload/ToneCopy.app/Recipes.json
+          test -d Payload/ToneCopy.app/Recipes
+
+          zip -r -9 ToneCopy.ipa Payload
+          rm -rf Payload
+          ls -lh ToneCopy.ipa
+
+      - name: Upload ToneCopy.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ToneCopy-Unsigned-IPA
+          path: ToneCopy.ipa
+          if-no-files-found: error
+          retention-days: 30
