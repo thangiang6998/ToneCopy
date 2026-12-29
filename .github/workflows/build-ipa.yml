@@ -14,7 +14,7 @@ on:
 jobs:
   build-ipa:
     name: Build ToneCopy.ipa
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 25
 
     steps:
